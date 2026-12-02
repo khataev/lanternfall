@@ -1,7 +1,6 @@
 import { freshRun, lightFraction, PLAYER_RADIUS, ROOM, step } from "./simulation";
 
-const STEP_MS = 10;
-const MAX_FRAME_MS = 250;
+const MAX_MOVEMENT_MS = 250;
 const HUD_HEIGHT = 36;
 const DIRECTIONS = {
   left: ["arrowleft", "a"],
@@ -51,8 +50,7 @@ export function mountGame(canvas: HTMLCanvasElement): () => void {
   if (!ctx) throw new Error("Lanternfall requires Canvas 2D");
 
   let run = freshRun();
-  let previousTime: number | undefined;
-  let accumulator = 0;
+  let previousTime = window.performance.now();
   let restart = false;
   const held = new Set<string>();
   const directionHeld = ([arrow, letter]: readonly [string, string]) =>
@@ -62,7 +60,7 @@ export function mountGame(canvas: HTMLCanvasElement): () => void {
     const key = event.key.toLowerCase();
     if (movementKeys.has(key)) {
       if (key.startsWith("arrow")) event.preventDefault();
-      held.add(key);
+      if (!event.repeat) held.add(key);
     } else if (key === "r" && !event.repeat) {
       restart = true;
     }
@@ -77,46 +75,35 @@ export function mountGame(canvas: HTMLCanvasElement): () => void {
     restart = false;
   }
 
-  function visibilityChanged() {
-    clearInput();
-    previousTime = undefined;
-    accumulator = 0;
-  }
+  const frame = (timestamp: number) => {
+    frameId = window.requestAnimationFrame(frame);
+    if (window.document.hidden) return;
 
-  const frame = (now: number) => {
-    frameId = requestAnimationFrame(frame);
-    if (document.hidden) return;
-
-    accumulator += Math.min(now - (previousTime ?? now), MAX_FRAME_MS);
+    const now = Math.max(timestamp, previousTime);
+    const elapsedMs = now - previousTime;
     previousTime = now;
-    while (accumulator >= STEP_MS) {
-      run = step(run, {
-        x: directionHeld(DIRECTIONS.right) - directionHeld(DIRECTIONS.left),
-        y: directionHeld(DIRECTIONS.down) - directionHeld(DIRECTIONS.up),
-        restart,
-      }, STEP_MS);
-      restart = false;
-      accumulator -= STEP_MS;
-      if (run.elapsedMs === 0) {
-        // A restart starts at the current frame, not in the old run's backlog.
-        accumulator = 0;
-      }
-    }
+    // Burn the entire gap, but never replay movement for the whole gap.
+    run = step(run, {
+      x: directionHeld(DIRECTIONS.right) - directionHeld(DIRECTIONS.left),
+      y: directionHeld(DIRECTIONS.down) - directionHeld(DIRECTIONS.up),
+      restart,
+    }, elapsedMs, Math.min(elapsedMs, MAX_MOVEMENT_MS));
+    restart = false;
     draw(ctx, run);
   };
 
   window.addEventListener("keydown", keydown);
   window.addEventListener("keyup", keyup);
   window.addEventListener("blur", clearInput);
-  document.addEventListener("visibilitychange", visibilityChanged);
+  window.document.addEventListener("visibilitychange", clearInput);
   draw(ctx, run);
-  let frameId = requestAnimationFrame(frame);
+  let frameId = window.requestAnimationFrame(frame);
 
   return () => {
-    cancelAnimationFrame(frameId);
+    window.cancelAnimationFrame(frameId);
     window.removeEventListener("keydown", keydown);
     window.removeEventListener("keyup", keyup);
     window.removeEventListener("blur", clearInput);
-    document.removeEventListener("visibilitychange", visibilityChanged);
+    window.document.removeEventListener("visibilitychange", clearInput);
   };
 }

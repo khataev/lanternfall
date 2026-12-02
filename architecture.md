@@ -18,7 +18,7 @@
 - `src/web/App.tsx`: mounts the canvas and starts a run on page load.
 - `src/web/game/`: the game in plain TypeScript.
   - `simulation.ts` owns the one-room rules: movement, walls, a 75-second lantern, death and restart. It advances from input and a supplied time step without canvas, DOM or clock access.
-  - `browser.ts` handles arrows/WASD and R, runs fixed simulation steps via `requestAnimationFrame`, and draws the room or death summary to the canvas. Hidden tabs pause the run.
+  - `browser.ts` handles arrows/WASD and R, feeds elapsed time from `requestAnimationFrame` to the simulation, and draws the room or death summary to the canvas. Hidden tabs and frame gaps still burn the lantern; movement catch-up is capped and focus loss clears held keys.
   - Planned: oil, exits and telemetry in Phase 1; seeded floor generation in Phase 2; enemies and the F frame-rate readout in Phase 3. Telemetry will send run events without blocking play.
 - `src/server/app.ts`: `/health`, and routes under `/api` to record a run's start, record its end, and (Phase 4) list a player's recent runs.
 - `src/server/db.ts`: the SQLite file, its tables, `EVENT_TYPES` (`run_started`, `run_ended`) and `DEATH_CAUSES` (`darkness`, and in Phase 3 `enemy`). Schema changes are additive.

@@ -18,11 +18,11 @@ function clampToRoom(coordinate: number, extent: number): number {
   return Math.min(extent - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, coordinate));
 }
 
-export function step(run: Run, input: Input, dtMs: number): Run {
+export function step(run: Run, input: Input, dtMs: number, movementMs = dtMs): Run {
   if (lightFraction(run) === 0) return input.restart ? freshRun() : run;
 
   const liveMs = Math.min(dtMs, LANTERN_LIFETIME_MS - run.elapsedMs);
-  const distance = (SPEED * liveMs) / 1000 / Math.max(1, Math.hypot(input.x, input.y));
+  const distance = (SPEED * Math.min(movementMs, liveMs)) / 1000 / Math.max(1, Math.hypot(input.x, input.y));
   return {
     x: clampToRoom(run.x + input.x * distance, ROOM.width),
     y: clampToRoom(run.y + input.y * distance, ROOM.height),

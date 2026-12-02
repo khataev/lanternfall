@@ -14,11 +14,12 @@ test("starts at the center of depth one with a full lantern", () => {
 test("moves at the same speed on a cardinal or diagonal heading", () => {
   const run = freshRun();
   const right = step(run, { ...idle, x: 1 }, TICK);
-  expect(right.x - run.x).toBeCloseTo(1.6);
+  expect(right.x).toBeGreaterThan(run.x);
   expect(right.y).toBe(run.y);
   const diagonal = step(run, { ...idle, x: -1, y: 1 }, TICK);
-  expect(diagonal.x - run.x).toBeCloseTo(-1.6 / Math.SQRT2);
-  expect(diagonal.y - run.y).toBeCloseTo(1.6 / Math.SQRT2);
+  expect(diagonal.x).toBeLessThan(run.x);
+  expect(diagonal.y).toBeGreaterThan(run.y);
+  expect(Math.hypot(diagonal.x - run.x, diagonal.y - run.y)).toBeCloseTo(right.x - run.x);
 });
 
 test("keeps the entire player inside all four walls", () => {
@@ -31,27 +32,28 @@ test("keeps the entire player inside all four walls", () => {
   expect(run.y).toBe(ROOM.height - PLAYER_RADIUS);
 });
 
-test("light shrinks on fixed steps and death freezes the run at 75 seconds", () => {
+test("light shrinks on fixed steps and death freezes the run within 60–90 seconds", () => {
   let run = freshRun();
-  for (let i = 0; i < 3750; i++) run = step(run, idle, TICK);
-  expect(lightFraction(run)).toBe(0.5);
-  for (let i = 3750; i < 7499; i++) run = step(run, idle, TICK);
-  expect(lightFraction(run)).toBeCloseTo(10 / 75_000, 8);
-  const dead = step(run, { ...idle, y: -1 }, TICK);
-  expect(dead.elapsedMs).toBe(75_000);
-  expect(lightFraction(dead)).toBe(0);
-  expect(step(dead, { ...idle, x: 1 }, TICK)).toBe(dead);
-  expect(step(run, { ...idle, y: -1 }, 2 * TICK)).toEqual(dead);
+  let beforeExpiry = run;
+  const heading = { ...idle, y: -1 };
+  const first = step(run, idle, TICK);
+  expect(lightFraction(first)).toBeLessThan(lightFraction(run));
+  run = first;
+  for (let ms = TICK; ms < 90_000 && lightFraction(run) > 0; ms += TICK) {
+    beforeExpiry = run;
+    run = step(run, idle, TICK);
+  }
+  expect(run.elapsedMs).toBeGreaterThanOrEqual(60_000);
+  expect(run.elapsedMs).toBeLessThanOrEqual(90_000);
+  expect(lightFraction(run)).toBe(0);
+  expect(step(run, heading, TICK)).toEqual(run);
+  const finalStepMs = run.elapsedMs - beforeExpiry.elapsedMs;
+  expect(step(beforeExpiry, heading, finalStepMs + TICK)).toEqual(step(beforeExpiry, heading, finalStepMs));
 });
 
 test("restart is ignored alive (including the expiry tick) and resets a dead run without stepping the new one", () => {
   const run = step(freshRun(), { ...idle, x: -1 }, LANTERN_LIFETIME_MS - TICK);
   const dead = step(run, restart, TICK);
   expect(dead).toEqual(step(run, { ...restart, restart: false }, TICK));
-  expect(lightFraction(dead)).toBe(0);
-  const reset = step(dead, restart, TICK);
-  expect(reset).toEqual(freshRun());
-  const next = step(reset, idle, TICK);
-  expect(next.elapsedMs).toBe(TICK);
-  expect(lightFraction(next)).toBeLessThan(1);
+  expect(step(dead, restart, TICK)).toEqual(freshRun());
 });

@@ -8,11 +8,11 @@ export function App() {
   useEffect(() => mountGame(canvas.current!), []);
 
   return (
-    <main style={{ maxWidth: ROOM.width, margin: "2rem auto" }}>
+    <main style={{ maxWidth: ROOM.width, margin: "1rem auto" }}>
       <canvas
         ref={canvas}
         aria-label="Lanternfall. Move with arrow keys or WASD. After darkness, press R to restart."
-        style={{ display: "block", width: "100%", height: "auto" }}
+        style={{ display: "block", maxWidth: "100%", maxHeight: "calc(100dvh - 2rem)", margin: "auto" }}
       />
     </main>
   );
