@@ -1,11 +1,12 @@
-import { expect, test } from "bun:test";
-import { mountGame } from "./browser";
+import { expect, spyOn, test } from "bun:test";
+import * as React from "react";
+import { App } from "../App";
 import { LANTERN_LIFETIME_MS } from "./simulation";
 
 test("plays from mount through darkness and keyboard restart without pausing the lantern", () => {
   const document = Object.assign(new EventTarget(), { hidden: false });
   const frames = new Map<number, FrameRequestCallback>();
-  let now = 100;
+  let now = 0;
   let nextFrame = 0;
   const browser = Object.assign(new EventTarget(), {
     document,
@@ -17,27 +18,39 @@ test("plays from mount through darkness and keyboard restart without pausing the
     cancelAnimationFrame: (id: number) => frames.delete(id),
   });
   const labels: string[] = [];
-  let light: { x: number; y: number; radius: number } | undefined;
+  type Circle = { x: number; y: number; radius: number };
+  let light: Circle | undefined;
+  let arc: Circle | undefined;
+  let clip: Circle | undefined;
   const noop = () => {};
   const ctx = {
     fillRect(_x: number, _y: number, _width: number, height: number) {
       if (height === canvas.height) {
         labels.length = 0;
         light = undefined;
+      } else {
+        // Observe the light that bounds the room fill, not just an arc in the path.
+        light = clip;
       }
     },
     fillText: (text: string) => labels.push(text),
-    save: noop, restore: noop, beginPath: noop, clip: noop, strokeRect: noop, fill: noop,
-    arc(x: number, y: number, radius: number) { light ??= { x, y, radius }; },
+    save: noop, strokeRect: noop, fill: noop,
+    beginPath() { arc = undefined; },
+    arc(x: number, y: number, radius: number) { arc = { x, y, radius }; },
+    clip() { clip = arc; },
+    restore() { clip = undefined; },
   };
   const canvas = { width: 0, height: 0, getContext: () => ctx };
   Object.assign(ctx, { canvas });
   const tick = (ms: number) => {
     now += ms;
-    expect(frames.size).toBe(1);
+    if (frames.size !== 1) throw new Error(`Expected one scheduled frame, got ${frames.size}`);
     const [id, callback] = frames.entries().next().value!;
     frames.delete(id);
     callback(now);
+  };
+  const advanceTo = (end: number) => {
+    while (now < end) tick(Math.min(16, end - now));
   };
   const key = (type: string, key: string, repeat = false) =>
     browser.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { key, repeat }));
@@ -48,22 +61,65 @@ test("plays from mount through darkness and keyboard restart without pausing the
 
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: browser });
-  let unmount: (() => void) | undefined;
+  let unmount: ReturnType<React.EffectCallback> = undefined;
   try {
-    unmount = mountGame(canvas as unknown as HTMLCanvasElement);
+    // Stand in for React's commit: attach the rendered canvas ref before running
+    // the real App effect. The browser adapter and simulation are not mocked.
+    const ref = spyOn(React, "useRef").mockReturnValue({ current: null });
+    const effect = spyOn(React, "useEffect").mockImplementation(() => {});
+    try {
+      const rendered = App().props.children;
+      expect(rendered.type).toBe("canvas");
+      rendered.ref.current = canvas;
+      unmount = effect.mock.calls[0]?.[0]();
+    } finally {
+      effect.mockRestore();
+      ref.mockRestore();
+    }
+
     const spawn = light!;
     expect(spawn).toBeDefined();
     expect(labels.join(" ")).toMatch(/arrow keys.*wasd/i);
+    tick(16);
+    expect(light).toBeDefined(); // idle first draw and frame, well within 2 s
 
-    expect(key("keydown", "ArrowRight")).toBe(false); // prevent scrolling
-    tick(100);
-    expect(light!.x).toBeGreaterThan(spawn.x);
-    key("keyup", "ArrowRight");
-    key("keydown", "W");
-    tick(100);
-    expect(light!.y).toBeLessThan(spawn.y);
+    const bindings = [
+      ["ArrowRight", "D", "x", 1], ["ArrowLeft", "A", "x", -1],
+      ["ArrowDown", "S", "y", 1], ["ArrowUp", "W", "y", -1],
+    ] as const;
+    for (const [arrow, letter, axis, sign] of bindings) {
+      for (const binding of [arrow, letter]) {
+        const before = light!;
+        if (binding === arrow) expect(key("keydown", binding)).toBe(false); // no scrolling
+        else key("keydown", binding);
+        tick(16);
+        const moved = light!;
+        expect((moved[axis] - before[axis]) * sign).toBeGreaterThan(0);
+        const other = axis === "x" ? "y" : "x";
+        expect(moved[other]).toBe(before[other]);
+        key("keyup", binding);
+        tick(16);
+        expect(light!.x).toBe(moved.x);
+        expect(light!.y).toBe(moved.y);
+      }
+    }
+
+    advanceTo(59_999);
+    expect(light!.radius).toBeLessThan(spawn.radius);
+    advanceTo(90_000);
+    expect(light).toBeUndefined();
+    const summary = labels.join(" ");
+    expect(summary).toMatch(/\bdepth(?: reached)?\s*[:=]?\s*1(?![\d.])/i);
+    const seconds = summary.match(/\b(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b/i);
+    expect(Number(seconds?.[1])).toBe(LANTERN_LIFETIME_MS / 1000);
+
+    key("keydown", "R");
+    tick(16); // restart is drawn within one second
+    expect(light).toEqual(spawn);
+    const restartedAt = now;
+    key("keydown", "ArrowRight");
+    tick(16);
     const beforeHide = light!;
-
     visibility(true);
     tick(29_800);
     visibility(false);
@@ -84,17 +140,8 @@ test("plays from mount through darkness and keyboard restart without pausing the
     const beforeBlurFrame = light!;
     tick(500);
     expect(light!.x).toBe(beforeBlurFrame.x);
-    tick(90_000 - (now - 100));
+    advanceTo(restartedAt + 90_000);
     expect(light).toBeUndefined();
-    const summary = labels.join(" ");
-    expect(summary.match(/\d+(?:\.\d+)?/g)?.map(Number)).toEqual([1, LANTERN_LIFETIME_MS / 1000]);
-
-    key("keydown", "R");
-    tick(16);
-    expect(light).toEqual(spawn);
-    tick(1_000);
-    expect(light!.radius).toBeLessThan(spawn.radius);
-    tick(90_000);
     key("keydown", "R", true);
     tick(16);
     expect(light).toBeUndefined();
