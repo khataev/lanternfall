@@ -15,13 +15,11 @@
 
 ## Shape
 - Browser game -> HTTP API -> one SQLite file.
-- `src/web/App.tsx`: mounts the canvas and starts the game. Replaces the placeholder screen.
+- `src/web/App.tsx`: mounts the canvas and starts a run on page load.
 - `src/web/game/`: the game in plain TypeScript.
-  - The simulation (player, light, oil, exit, floors, later enemies) is pure: it advances by a time step from input and state, with no canvas, DOM or clock access, so `bun test` covers it.
-  - The loop runs on `requestAnimationFrame` with a fixed time step and draws the state to the canvas.
-  - Input maps arrow keys, WASD, R and F.
-  - Telemetry sends run start and run end to the API without blocking the loop; failures are logged to the console and dropped.
-  - Floor generation (Phase 2) takes a seed and a depth and returns a floor; randomness comes only from a seeded generator.
+  - `simulation.ts` owns the one-room rules: movement, walls, a 75-second lantern, death and restart. It advances from input and a supplied time step without canvas, DOM or clock access.
+  - `browser.ts` handles arrows/WASD and R, feeds elapsed time from `requestAnimationFrame` to the simulation, and draws the room or death summary to the canvas. Hidden tabs and frame gaps still burn the lantern; movement catch-up is capped and focus loss clears held keys.
+  - Planned: oil, exits and telemetry in Phase 1; seeded floor generation in Phase 2; enemies and the F frame-rate readout in Phase 3. Telemetry will send run events without blocking play.
 - `src/server/app.ts`: `/health`, and routes under `/api` to record a run's start, record its end, and (Phase 4) list a player's recent runs.
 - `src/server/db.ts`: the SQLite file, its tables, `EVENT_TYPES` (`run_started`, `run_ended`) and `DEATH_CAUSES` (`darkness`, and in Phase 3 `enemy`). Schema changes are additive.
 - `src/server/main.ts`: production entry; reads `PORT` and `DATA_DIR` (default `data/`).
